@@ -1,7 +1,10 @@
 """Serializers for the client's `User`, `AuthSession` and auth requests."""
 
+import logging
+
 from django.contrib.auth import authenticate, password_validation
 from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -10,6 +13,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from .emails import send_password_reset_email
 from .models import User
+
+logger = logging.getLogger(__name__)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -127,14 +132,19 @@ class PasswordResetRequestSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
     def save(self):
-        email = self.validated_data["email"]
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+        # Stored emails are lowercased at registration.
+        email = self.validated_data["email"].lower().strip()
+        user = User.objects.filter(email=email, is_active=True).first()
+        if user is None:
             return  # silently succeed — never reveal whether email exists
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
-        send_password_reset_email(user, uid, token)
+        try:
+            send_password_reset_email(user, uid, token)
+        except Exception:
+            # A mail outage must answer exactly like an unknown address, or the
+            # endpoint becomes a way to enumerate accounts.
+            logger.exception("password_reset_email_failed", extra={"user_id": str(user.pk)})
 
 
 class PasswordResetConfirmSerializer(serializers.Serializer):
@@ -152,6 +162,10 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"token": "This link has expired or is invalid."}
             )
+        try:
+            password_validation.validate_password(attrs["password"], user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)}) from exc
         attrs["user"] = user
         return attrs
 

@@ -54,6 +54,21 @@ async def connect(user, session_id) -> WebsocketCommunicator:
     return communicator
 
 
+async def refusal_code(communicator) -> int:
+    """
+    The close code a refused socket receives.
+
+    The server accepts and then closes, because a handshake rejected outright
+    reaches a real client only as an HTTP 403 (close code 1006) -- the app
+    could never tell "sign in again" from "you were removed from the table".
+    """
+    connected, _ = await communicator.connect()
+    assert connected
+    message = await communicator.receive_output(timeout=2)
+    assert message["type"] == "websocket.close"
+    return message["code"]
+
+
 async def drain(communicator, *, limit=10) -> list[dict]:
     """Every frame currently queued, without blocking once they run out."""
     frames = []
@@ -77,10 +92,7 @@ async def active_user_id(client, session_id) -> str:
 async def test_a_socket_without_a_token_is_refused(table):
     session_id, _, _ = table
     communicator = WebsocketCommunicator(application, f"/ws/sessions/{session_id}/")
-    connected, code = await communicator.connect()
-    assert not connected
-    assert code == 4401
-    await communicator.disconnect()
+    assert await refusal_code(communicator) == 4401
 
 
 async def test_a_token_for_someone_who_is_not_seated_is_refused(table, make_user):
@@ -89,9 +101,33 @@ async def test_a_token_for_someone_who_is_not_seated_is_refused(table, make_user
     communicator = WebsocketCommunicator(
         application, f"/ws/sessions/{session_id}/?token={await access_token(stranger)}"
     )
-    connected, code = await communicator.connect()
-    assert not connected
-    assert code == 4403
+    assert await refusal_code(communicator) == 4403
+
+
+async def test_an_unknown_table_is_refused(host):
+    communicator = WebsocketCommunicator(
+        application,
+        f"/ws/sessions/00000000-0000-0000-0000-000000000000/?token={await access_token(host)}",
+    )
+    assert await refusal_code(communicator) == 4404
+
+
+async def test_the_token_can_ride_in_the_subprotocol_header(table, host):
+    """
+    What the app sends: the token stays out of the URL, and so out of every
+    access log between the phone and the server.
+    """
+    session_id, _, _ = table
+    communicator = WebsocketCommunicator(
+        application,
+        f"/ws/sessions/{session_id}/",
+        subprotocols=["bearer", await access_token(host)],
+    )
+    connected, subprotocol = await communicator.connect()
+    assert connected
+    assert subprotocol == "bearer"
+    frame = await communicator.receive_json_from(timeout=2)
+    assert frame["type"] == "state"
     await communicator.disconnect()
 
 
@@ -297,3 +333,106 @@ async def test_disconnecting_marks_the_player_offline(table, host, guest):
     assert any(p["userId"] == str(guest.id) and not p["isConnected"] for p in players)
 
     await host_socket.disconnect()
+
+
+# --------------------------------------------------------------------------- #
+# Chat
+# --------------------------------------------------------------------------- #
+
+
+async def two_sockets(table, host, guest):
+    session_id, _, _ = table
+    host_socket = await connect(host, session_id)
+    guest_socket = await connect(guest, session_id)
+    await drain(host_socket)
+    await drain(guest_socket)
+    return host_socket, guest_socket
+
+
+async def test_a_chat_message_reaches_every_seat_including_the_sender(table, host, guest):
+    host_socket, guest_socket = await two_sockets(table, host, guest)
+
+    await guest_socket.send_json_to({"action": "chat", "body": "  Good luck!  "})
+
+    for socket in (host_socket, guest_socket):
+        frame = await socket.receive_json_from(timeout=2)
+        assert frame["type"] == "chat"
+        message = frame["message"]
+        assert message["body"] == "Good luck!"
+        assert message["kind"] == "text"
+        assert message["userId"] == str(guest.id)
+        assert message["displayName"] == guest.display_name
+        assert set(message) == {
+            "id",
+            "userId",
+            "playerId",
+            "displayName",
+            "body",
+            "kind",
+            "sentAt",
+        }
+
+    await host_socket.disconnect()
+    await guest_socket.disconnect()
+
+
+async def test_a_known_emoji_is_flagged_as_a_reaction(table, host, guest):
+    host_socket, guest_socket = await two_sockets(table, host, guest)
+
+    await host_socket.send_json_to({"action": "chat", "body": "🙏"})
+
+    frame = await guest_socket.receive_json_from(timeout=2)
+    assert frame["message"]["kind"] == "reaction"
+
+    await host_socket.disconnect()
+    await guest_socket.disconnect()
+
+
+async def test_the_sender_cannot_be_spoofed(table, host, guest):
+    host_socket, guest_socket = await two_sockets(table, host, guest)
+
+    await guest_socket.send_json_to(
+        {"action": "chat", "body": "hi", "userId": str(host.id), "displayName": "The Host"}
+    )
+
+    frame = await host_socket.receive_json_from(timeout=2)
+    assert frame["message"]["userId"] == str(guest.id)
+    assert frame["message"]["displayName"] == guest.display_name
+
+    await host_socket.disconnect()
+    await guest_socket.disconnect()
+
+
+@pytest.mark.parametrize("body", ["", "   ", None, 42, "x" * 301])
+async def test_a_bad_chat_body_is_an_error_for_the_sender_only(table, host, guest, body):
+    host_socket, guest_socket = await two_sockets(table, host, guest)
+
+    await guest_socket.send_json_to({"action": "chat", "body": body})
+
+    frame = await guest_socket.receive_json_from(timeout=2)
+    assert frame["type"] == "error"
+    assert frame["code"] == "bad_chat"
+    assert await host_socket.receive_nothing(timeout=0.3)
+
+    await host_socket.disconnect()
+    await guest_socket.disconnect()
+
+
+async def test_chat_is_rate_limited_without_dropping_the_connection(table, host, guest):
+    host_socket, guest_socket = await two_sockets(table, host, guest)
+
+    for n in range(5):
+        await guest_socket.send_json_to({"action": "chat", "body": f"msg {n}"})
+    await guest_socket.send_json_to({"action": "chat", "body": "one too many"})
+
+    frames = await drain(guest_socket, limit=6)
+    assert [f["type"] for f in frames[:5]] == ["chat"] * 5
+    assert frames[5]["type"] == "error"
+    assert frames[5]["code"] == "chat_rate_limited"
+
+    # Still connected: a ping is answered.
+    await guest_socket.send_json_to({"action": "ping"})
+    assert (await guest_socket.receive_json_from(timeout=2))["type"] == "pong"
+
+    await host_socket.disconnect()
+    await guest_socket.disconnect()

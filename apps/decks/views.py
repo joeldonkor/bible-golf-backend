@@ -71,7 +71,7 @@ class DeckViewSet(
             return Deck.objects.none()
         return (
             Deck.objects.visible_to(self.request.user)
-            .with_card_count()
+            .with_card_count(self.request.user)
             .order_by("is_custom", "name")
         )
 

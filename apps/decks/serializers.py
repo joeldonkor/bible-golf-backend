@@ -181,11 +181,14 @@ class CreateCardSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 f"Unknown effect keys: {', '.join(sorted(unknown))}."
             )
-        # Clamp so a crafted card can't teleport a player across the board.
-        if "move" in value:
-            value["move"] = max(-6, min(6, int(value["move"])))
-        if "points" in value:
-            value["points"] = max(0, min(100, int(value["points"])))
+        try:
+            # Clamp so a crafted card can't teleport a player across the board.
+            if "move" in value:
+                value["move"] = max(-6, min(6, int(value["move"])))
+            if "points" in value:
+                value["points"] = max(0, min(100, int(value["points"])))
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError("Effect values must be whole numbers.") from exc
         return value
 
     def validate(self, attrs):

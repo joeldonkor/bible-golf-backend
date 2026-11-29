@@ -173,12 +173,19 @@ red test pointing at the app.
 ## Realtime
 
 ```
-wss://api.example.com/ws/sessions/<session_id>/?token=<access JWT>
+wss://api.example.com/ws/sessions/<session_id>/
+Sec-WebSocket-Protocol: bearer, <access JWT>
 ```
 
-The token may also be sent as the `["bearer", "<jwt>"]` subprotocol pair —
-browsers and React Native cannot set an `Authorization` header on a WebSocket
-handshake, so one of the two is necessary.
+Browsers and React Native cannot set an `Authorization` header on a WebSocket
+handshake, so the app sends the token as the `["bearer", "<jwt>"]` subprotocol
+pair (the server echoes `bearer`). A `?token=<jwt>` query parameter is also
+accepted, but avoid it: the full URL — token included — lands in the access log.
+
+A refused socket is accepted and then closed with a code the client can act on:
+`4401` (missing/expired token: refresh and retry), `4403` (not seated at this
+table) or `4404` (no such table). Rejecting the handshake outright would reach a
+real client only as close code 1006.
 
 **Client → server**
 
@@ -190,6 +197,7 @@ handshake, so one of the two is necessary.
 {"action": "resolveCard", "choiceIndex": 2}
 {"action": "skipTurn"}
 {"action": "leave"}
+{"action": "chat", "body": "Good luck!"}
 ```
 
 **Server → client**
@@ -197,6 +205,7 @@ handshake, so one of the two is necessary.
 ```json
 {"type": "state", "version": 7, "state": { ...GameState }, "session": { ...Session }, "event": null}
 {"type": "error", "code": "domain_error", "detail": "It isn't your turn yet."}
+{"type": "chat", "message": {"id": "...", "userId": "...", "playerId": "...", "displayName": "Sarah", "body": "Good luck!", "kind": "text", "sentAt": "..."}}
 {"type": "pong"}
 ```
 

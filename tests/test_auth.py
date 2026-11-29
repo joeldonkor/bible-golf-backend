@@ -122,3 +122,92 @@ def test_level_is_derived_from_xp_not_set_by_the_client(auth, host):
     host.xp = 1_600
     host.save(update_fields=["xp"])
     assert auth(host).get("/api/auth/me/").json()["level"] == "kingdom_worker"
+
+
+# --------------------------------------------------------------------------- #
+# Password reset
+# --------------------------------------------------------------------------- #
+
+
+def _reset_link_parts(message) -> tuple[str, str]:
+    from urllib.parse import parse_qs, urlparse
+
+    link = next(word for word in message.body.split() if word.startswith("biblegolf://"))
+    query = parse_qs(urlparse(link).query)
+    return query["uid"][0], query["token"][0]
+
+
+def test_a_reset_link_sets_a_new_password(api, host, mailoutbox):
+    response = api.post("/api/auth/password-reset/", {"email": host.email}, format="json")
+    assert response.status_code == 204
+
+    reset_mail = [m for m in mailoutbox if "Reset" in m.subject]
+    assert len(reset_mail) == 1
+    uid, token = _reset_link_parts(reset_mail[0])
+
+    confirmed = api.post(
+        "/api/auth/password-reset/confirm/",
+        {"uid": uid, "token": token, "password": "a-brand-new-secret"},
+        format="json",
+    )
+    assert confirmed.status_code == 204
+    login = api.post(
+        "/api/auth/login/",
+        {"email": host.email, "password": "a-brand-new-secret"},
+        format="json",
+    )
+    assert login.status_code == 200
+
+
+def test_a_reset_request_ignores_email_case(api, host, mailoutbox):
+    api.post("/api/auth/password-reset/", {"email": host.email.upper()}, format="json")
+    assert [m for m in mailoutbox if "Reset" in m.subject]
+
+
+def test_a_failing_mail_server_does_not_reveal_the_account(api, host, monkeypatch):
+    """A 500 for a real address and a 204 for an unknown one would enumerate accounts."""
+
+    def broken(*args, **kwargs):
+        raise OSError("SMTP down")
+
+    monkeypatch.setattr("apps.accounts.serializers.send_password_reset_email", broken)
+    response = api.post("/api/auth/password-reset/", {"email": host.email}, format="json")
+    assert response.status_code == 204
+
+
+def test_a_reset_enforces_the_same_password_rules_as_register(api, host, mailoutbox):
+    api.post("/api/auth/password-reset/", {"email": host.email}, format="json")
+    uid, token = _reset_link_parts([m for m in mailoutbox if "Reset" in m.subject][0])
+
+    response = api.post(
+        "/api/auth/password-reset/confirm/",
+        {"uid": uid, "token": token, "password": "123456"},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "password" in response.json()
+
+
+def test_registration_sends_a_welcome_email_once_committed(
+    api, mailoutbox, monkeypatch, django_capture_on_commit_callbacks
+):
+    class InlineThread:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+
+        def start(self):
+            self.target(*self.args)
+
+    monkeypatch.setattr("apps.accounts.signals.threading.Thread", InlineThread)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api.post(
+            "/api/auth/register/",
+            {
+                "email": "new@example.com",
+                "displayName": "Newcomer",
+                "password": "a-fine-password",
+            },
+            format="json",
+        )
+    assert response.status_code == 201
+    assert [m.to for m in mailoutbox if "Welcome" in m.subject] == [["new@example.com"]]

@@ -288,3 +288,39 @@ def test_retiring_a_card_hides_it_without_breaking_history(auth, host, deck):
 
 def test_decks_need_authentication(api):
     assert api.get("/api/decks/").status_code == 401
+
+
+def test_a_non_numeric_effect_is_a_validation_error_not_a_crash(auth, host, deck):
+    response = auth(host).post(
+        "/api/cards/",
+        {
+            "deckId": str(deck.id),
+            "type": "reward",
+            "title": "Bad Effect",
+            "prompt": "This effect is not a number.",
+            "effect": {"move": "lots"},
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "effect" in response.json()
+
+
+def test_card_count_ignores_other_players_private_cards(auth, host, guest, deck):
+    auth(guest).post(
+        "/api/cards/",
+        {
+            "deckId": str(deck.id),
+            "type": "challenge",
+            "title": "Guest Only",
+            "prompt": "Private to the guest.",
+        },
+        format="json",
+    )
+
+    def count_for(user):
+        decks = auth(user).get("/api/decks/").json()["results"]
+        return next(d["cardCount"] for d in decks if d["id"] == str(deck.id))
+
+    assert count_for(host) == 2
+    assert count_for(guest) == 3

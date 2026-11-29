@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.common.exceptions import ConflictError, DomainError
@@ -38,11 +39,20 @@ def _get_tile_tone(position: int) -> str:
 
 
 def _draw_card_by_tone(session: GameSession, tone: str) -> Card | None:
-    """Draw a random card matching the given tone from the session's deck."""
-    pool = list(session.deck.cards.filter(is_active=True, card_tone=tone))
+    """
+    Draw a random card matching the given tone from the session's deck.
+
+    The pool is the deck's stock cards plus the host's own: a card a player
+    adds to a built-in deck is private to them, so it must never surface at
+    someone else's table.
+    """
+    eligible = session.deck.cards.playable().filter(
+        Q(created_by__isnull=True) | Q(created_by_id=session.host_id)
+    )
+    pool = list(eligible.filter(card_tone=tone))
     if not pool:
-        # Fallback: any active card from the deck.
-        pool = list(session.deck.cards.filter(is_active=True))
+        # Fallback: any eligible card from the deck.
+        pool = list(eligible)
     if not pool:
         return None
     return random.choice(pool)

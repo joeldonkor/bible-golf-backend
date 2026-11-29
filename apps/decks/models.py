@@ -12,8 +12,12 @@ class DeckQuerySet(models.QuerySet):
         """Built-in decks, plus the custom ones this user owns."""
         return self.filter(Q(is_custom=False) | Q(owner=user))
 
-    def with_card_count(self):
-        return self.annotate(card_count=models.Count("cards", filter=Q(cards__is_active=True)))
+    def with_card_count(self, user):
+        """Count only the cards `user` would see listed -- not others' private ones."""
+        visible = Q(cards__created_by__isnull=True) | Q(cards__created_by=user)
+        return self.annotate(
+            card_count=models.Count("cards", filter=Q(cards__is_active=True) & visible)
+        )
 
 
 class Deck(BaseModel):

@@ -372,3 +372,102 @@ def test_events_endpoint_replays_the_round(table, host, guest):
     body = response.json()
     assert {"count", "next", "previous", "results"} == set(body)
     assert body["results"]
+
+
+# --------------------------------------------------------------------------- #
+# Draw pool
+# --------------------------------------------------------------------------- #
+
+
+def test_another_players_private_card_never_reaches_a_table(table, deck, make_user):
+    """
+    A player may add a card to a built-in deck and it stays private to them --
+    so it must not be drawn at tables they aren't hosting, where everyone else
+    would read it.
+    """
+    from apps.games import engine
+
+    session_id, _, _ = table
+    stranger = make_user(email="stranger@example.com", display_name="Stranger")
+    Card.objects.create(
+        deck=deck,
+        type=Card.TYPE_PENALTY,
+        card_tone=Card.CARD_TONE_NEGATIVE,
+        title="Not For You",
+        prompt="Injected into everyone's game.",
+        created_by=stranger,
+    )
+
+    session = GameSession.objects.get(pk=session_id)
+    for _ in range(20):
+        drawn = engine._draw_card_by_tone(session, Card.CARD_TONE_NEGATIVE)
+        assert drawn is not None
+        assert drawn.created_by_id is None
+
+
+def test_the_hosts_own_cards_are_in_their_tables_draw_pool(table, deck, host):
+    from apps.games import engine
+
+    session_id, _, _ = table
+    mine = Card.objects.create(
+        deck=deck,
+        type=Card.TYPE_PENALTY,
+        card_tone=Card.CARD_TONE_NEGATIVE,
+        title="House Rule",
+        prompt="Our family's own card.",
+        created_by=host,
+    )
+
+    session = GameSession.objects.get(pk=session_id)
+    assert engine._draw_card_by_tone(session, Card.CARD_TONE_NEGATIVE) == mine
+
+
+# --------------------------------------------------------------------------- #
+# Stalled turns
+# --------------------------------------------------------------------------- #
+
+
+def _waiting_client(session_id, host_client, guest_client, host, guest):
+    """Whichever client's user is *not* holding the turn."""
+    active = active_client(session_id, host_client, guest_client, host, guest)
+    return guest_client if active is host_client else host_client
+
+
+def test_a_turn_cannot_be_skipped_before_its_clock_runs_out(table, host, guest):
+    session_id, host_client, guest_client = table
+    waiting = _waiting_client(session_id, host_client, guest_client, host, guest)
+
+    response = waiting.post(f"/api/sessions/{session_id}/skip-turn/", format="json")
+    assert response.status_code == 422
+
+
+def test_a_stalled_turn_can_be_skipped_by_another_player(table, host, guest):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    session_id, host_client, guest_client = table
+    before = state_of(host_client, session_id)
+    waiting = _waiting_client(session_id, host_client, guest_client, host, guest)
+    GameSession.objects.filter(pk=session_id).update(
+        turn_started_at=timezone.now() - timedelta(minutes=5)
+    )
+
+    response = waiting.post(f"/api/sessions/{session_id}/skip-turn/", format="json")
+    assert response.status_code == 200
+    assert response.json()["activePlayerId"] != before["activePlayerId"]
+    assert response.json()["turnNumber"] == before["turnNumber"] + 1
+
+
+def test_a_stranger_cannot_skip_a_turn(table, auth, make_user):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    session_id, _, _ = table
+    GameSession.objects.filter(pk=session_id).update(
+        turn_started_at=timezone.now() - timedelta(minutes=5)
+    )
+    stranger = auth(make_user(email="nosy@example.com", display_name="Nosy"))
+    response = stranger.post(f"/api/sessions/{session_id}/skip-turn/", format="json")
+    assert response.status_code == 404

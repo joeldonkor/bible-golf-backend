@@ -8,10 +8,12 @@ a socket write each -- not another round of queries.
 """
 
 import logging
+import uuid
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
+from django.utils import timezone
 from djangorestframework_camel_case.util import camelize
 
 from .models import GameSession
@@ -23,10 +25,36 @@ logger = logging.getLogger(__name__)
 FRAME_STATE = "state"
 FRAME_ERROR = "error"
 FRAME_PONG = "pong"
+FRAME_CHAT = "chat"
+
+# One-tap reactions. A chat body that exactly matches one of these is flagged
+# `kind: "reaction"` so the client can render it large; anything else is text.
+CHAT_REACTIONS = frozenset({"🙏", "👏", "🔥", "😂", "❤️"})
+CHAT_MAX_LENGTH = 300
 
 
 def group_name(session_id) -> str:
     return f"session.{session_id}"
+
+
+def build_chat_frame(*, user_id, player_id, display_name: str, body: str) -> dict:
+    """
+    Render one chat frame. Chat is live-only -- nothing is stored -- so the
+    server stamps the id and time and the sender identity comes from the seat,
+    never from anything the client claims.
+    """
+    return {
+        "type": FRAME_CHAT,
+        "message": {
+            "id": str(uuid.uuid4()),
+            "userId": str(user_id),
+            "playerId": str(player_id),
+            "displayName": display_name,
+            "body": body,
+            "kind": "reaction" if body in CHAT_REACTIONS else "text",
+            "sentAt": timezone.now().isoformat(),
+        },
+    }
 
 
 def build_state_frame(session: GameSession, *, event: dict | None = None) -> dict:
