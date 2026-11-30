@@ -1,5 +1,5 @@
 """
-Seed the built-in decks, cards and badges.
+Seed the built-in Bible Golf deck, its cards and the badges.
 
 The content mirrors the mobile app's mock fixtures
 (`src/services/mock/fixtures.ts`), art references included, so flipping
@@ -17,153 +17,15 @@ from django.db import transaction
 from apps.decks.models import Card, Deck
 from apps.leaderboard.models import Badge
 
-DECKS = [
-    {
-        "name": "Grace & Peace",
-        "description": "Rest in the promises that steady the soul.",
-        "cover_url": "asset://course-grace",
-    },
-    {
-        "name": "Strength",
-        "description": "Courage for the climb, from Joshua to Paul.",
-        "cover_url": "asset://course-strength",
-    },
-    {
-        "name": "Providence",
-        "description": "How God provides along the winding way.",
-        "cover_url": "asset://course-providence",
-    },
-    {
-        "name": "Wisdom",
-        "description": "Proverbs and parables for daily decisions.",
-        "cover_url": "asset://course-wisdom",
-    },
-    {
-        "name": "Parables",
-        "description": "Timeless stories Jesus told, reimagined for play.",
-        "cover_url": "asset://card-lost-sheep",
-    },
-    {
-        "name": "Old Testament",
-        "description": "From Genesis to the prophets.",
-        "cover_url": "",
-    },
-]
-
-CARDS = [
-    {
-        "deck": "Old Testament",
-        "type": Card.TYPE_QUESTION,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "common",
-        "title": "Complete the Verse",
-        "prompt": "In the beginning God created the ______ and the earth.",
-        "reference": "Genesis 1:1",
-        "options": ["Firmament", "Heavens", "Stars", "Oceans"],
-        "correct_option_index": 1,
-        "effect": {"points": 15},
-    },
-    {
-        "deck": "Parables",
-        "type": Card.TYPE_SCRIPTURE,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "legendary",
-        "title": "The Lost Sheep",
-        "prompt": "Rejoice with me; I have found my lost sheep.",
-        "reference": "Luke 15:6",
-        "art_url": "asset://card-lost-sheep",
-        "effect": {"move": 3, "points": 10},
-    },
-    {
-        "deck": "Parables",
-        "type": Card.TYPE_SCRIPTURE,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "rare",
-        "title": "The Mustard Seed",
-        "prompt": "Growth from the smallest faith.",
-        "reference": "Matthew 13:31",
-        "art_url": "asset://card-mustard-seed",
-        "effect": {"move": 1, "points": 10},
-    },
-    {
-        "deck": "Parables",
-        "type": Card.TYPE_SCRIPTURE,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "epic",
-        "title": "The Prodigal Son",
-        "prompt": "A journey of unconditional love.",
-        "reference": "Luke 15:20",
-        "art_url": "asset://card-prodigal-son",
-        "effect": {"move": 2, "points": 10},
-    },
-    {
-        "deck": "Grace & Peace",
-        "type": Card.TYPE_CHALLENGE,
-        "card_tone": Card.CARD_TONE_NEGATIVE,
-        "rarity": "rare",
-        "title": "Memory Verse",
-        "prompt": "Recite Psalm 23:1 aloud to the table.",
-        "reference": "Psalm 23:1",
-        "effect": {"points": 20},
-    },
-    {
-        "deck": "Grace & Peace",
-        "type": Card.TYPE_QUESTION,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "common",
-        "title": "Complete the Verse",
-        "prompt": "Peace I leave with you; my ______ I give you.",
-        "reference": "John 14:27",
-        "options": ["Peace", "Spirit", "Word", "Joy"],
-        "correct_option_index": 0,
-        "effect": {"points": 15},
-    },
-    {
-        "deck": "Strength",
-        "type": Card.TYPE_QUESTION,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "common",
-        "title": "Complete the Verse",
-        "prompt": "Be strong and ______; do not be afraid.",
-        "reference": "Joshua 1:9",
-        "options": ["Faithful", "Courageous", "Steadfast", "Bold"],
-        "correct_option_index": 1,
-        "effect": {"points": 15},
-    },
-    {
-        "deck": "Providence",
-        "type": Card.TYPE_SCRIPTURE,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "rare",
-        "title": "Daily Bread",
-        "prompt": (
-            "And my God will meet all your needs according to the riches of "
-            "his glory in Christ Jesus."
-        ),
-        "reference": "Philippians 4:19",
-        "effect": {"move": 1, "points": 10},
-    },
-    {
-        "deck": "Wisdom",
-        "type": Card.TYPE_QUESTION,
-        "card_tone": Card.CARD_TONE_POSITIVE,
-        "rarity": "common",
-        "title": "Complete the Verse",
-        "prompt": "The fear of the Lord is the beginning of ______.",
-        "reference": "Proverbs 9:10",
-        "options": ["Wisdom", "Peace", "Faith", "Life"],
-        "correct_option_index": 0,
-        "effect": {"points": 15},
-    },
-    {
-        "deck": "Wisdom",
-        "type": Card.TYPE_CHALLENGE,
-        "card_tone": Card.CARD_TONE_NEGATIVE,
-        "rarity": "common",
-        "title": "Screen Sabbath",
-        "prompt": "Share one way you can rest from your phone this week.",
-        "effect": {"points": 10},
-    },
+# Sample themes from the early design mockups. They held only a few cards each,
+# so they're removed from existing databases on the next seed run.
+RETIRED_DECKS = [
+    "Grace & Peace",
+    "Strength",
+    "Providence",
+    "Wisdom",
+    "Parables",
+    "Old Testament",
 ]
 
 BIBLE_GOLF_POSITIVE_CARDS = [
@@ -786,37 +648,8 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
-        # ---- Built-in thematic decks ---------------------------------------- #
         decks: dict[str, Deck] = {}
-        for spec in DECKS:
-            deck, created = Deck.objects.get_or_create(
-                name=spec["name"],
-                is_custom=False,
-                owner=None,
-                defaults={
-                    "description": spec["description"],
-                    "cover_url": spec["cover_url"],
-                },
-            )
-            if not created:
-                deck.description = spec["description"]
-                deck.cover_url = spec["cover_url"]
-                deck.save(update_fields=["description", "cover_url", "updated_at"])
-            decks[spec["name"]] = deck
-
         card_count = 0
-        for spec in CARDS:
-            spec = dict(spec)
-            deck = decks[spec.pop("deck")]
-            title = spec.pop("title")
-            Card.objects.update_or_create(
-                deck=deck,
-                title=title,
-                created_by=None,
-                prompt=spec["prompt"],
-                defaults=spec,
-            )
-            card_count += 1
 
         # ---- Official Bible Golf deck --------------------------------------- #
         bible_golf_deck, _ = Deck.objects.update_or_create(
@@ -858,11 +691,21 @@ class Command(BaseCommand):
             )
             card_count += 1
 
+        # ---- Retired sample themes ------------------------------------------ #
+        # Sessions protect their deck, so move any games played on a retired
+        # theme over to Bible Golf first; deleting the deck cascades its cards.
+        retired = Deck.objects.filter(name__in=RETIRED_DECKS, is_custom=False, owner=None)
+        for deck in retired:
+            deck.sessions.update(deck=bible_golf_deck)
+        retired_count = retired.count()
+        retired.delete()
+
         for spec in BADGES:
             Badge.objects.update_or_create(code=spec["code"], defaults=spec)
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Seeded {len(decks)} decks, {card_count} cards, {len(BADGES)} badges."
+                f"Seeded {len(decks)} decks, {card_count} cards, {len(BADGES)} badges; "
+                f"removed {retired_count} retired decks."
             )
         )

@@ -4,9 +4,11 @@ import io
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from PIL import Image
 
 from apps.decks.models import Card, Deck
+from apps.games.models import GameSession
 
 pytestmark = pytest.mark.django_db
 
@@ -324,3 +326,15 @@ def test_card_count_ignores_other_players_private_cards(auth, host, guest, deck)
 
     assert count_for(host) == 2
     assert count_for(guest) == 3
+
+
+def test_seed_removes_retired_themes_and_keeps_their_games(table):
+    session_id, _, _ = table
+
+    call_command("seed_content")
+
+    assert list(Deck.objects.filter(is_custom=False).values_list("name", flat=True)) == [
+        "Bible Golf"
+    ]
+    session = GameSession.objects.get(pk=session_id)
+    assert session.deck.name == "Bible Golf"
